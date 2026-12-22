@@ -167,6 +167,18 @@ cargo clippy --all-features --locked -- -D warnings
 cargo test --locked
 ```
 
+The test suite (unit tests in `app/src/`, end-to-end CLI tests in
+`app/tests/cli.rs`) is hermetic: it needs no network, no root, and no
+real `systemd-sysext` merge. Tests point the binary at a fixture
+sysroot via `EXTCTL_SYSROOT` (prefixing `/usr/lib/os-release`, the
+search/trust/install dirs, and the `/etc/extctl` key location) and stub
+`mkfs.erofs` / `veritysetup` / `openssl` / `systemd-dissect` /
+`systemd-sysext` with PATH fakes. Privileged flows are covered by
+running unprivileged and checking the root refusals, plus `*_impl(euid)`
+unit tests. Production runs leave `EXTCTL_SYSROOT` unset, so default
+paths are unchanged. Real merge behaviour remains covered by the
+Operator VM tests.
+
 ## License
 
 [GPL-3.0-or-later](./LICENSE) — see the repository for full text.

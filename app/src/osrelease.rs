@@ -13,9 +13,26 @@ pub struct OsRelease {
 }
 
 impl OsRelease {
+    /// Host os-release path. Tests may prefix it with `$EXTCTL_SYSROOT`
+    /// (see `read_host`); production runs unset it.
+    pub const HOST_PATH: &str = "/usr/lib/os-release";
+
     pub fn read(path: &str) -> Result<Self, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?;
         Ok(Self::parse(&text))
+    }
+
+    /// Read the host os-release, honouring `EXTCTL_SYSROOT` when set.
+    /// The sysroot prefix exists so tests can point the binary at a
+    /// fixture root instead of the real `/usr/lib/os-release`.
+    pub fn read_host() -> Result<Self, String> {
+        let path = match std::env::var_os("EXTCTL_SYSROOT") {
+            Some(root) if !root.is_empty() => {
+                std::path::PathBuf::from(root).join(Self::HOST_PATH.trim_start_matches('/'))
+            }
+            _ => std::path::PathBuf::from(Self::HOST_PATH),
+        };
+        Self::read(&path.to_string_lossy())
     }
 
     pub fn parse(text: &str) -> Self {
@@ -56,5 +73,25 @@ mod tests {
         let r = OsRelease::parse("NAME=foo\n");
         assert_eq!(r.id, None);
         assert_eq!(r.version_id, None);
+    }
+
+    #[test]
+    fn strips_single_quotes_and_surrounding_whitespace() {
+        let r = OsRelease::parse("  ID='operator'  \nVERSION_ID= 45 \n");
+        assert_eq!(r.id.as_deref(), Some("operator"));
+        assert_eq!(r.version_id.as_deref(), Some("45"));
+    }
+
+    #[test]
+    fn skips_comments_blanks_and_lines_without_equals() {
+        let r = OsRelease::parse("# ID=wrong\n\nnot-a-key-value\nID=right\n");
+        assert_eq!(r.id.as_deref(), Some("right"));
+    }
+
+    #[test]
+    fn later_duplicate_key_wins_and_empty_value_is_some() {
+        let r = OsRelease::parse("ID=first\nID=second\nVERSION_ID=\n");
+        assert_eq!(r.id.as_deref(), Some("second"));
+        assert_eq!(r.version_id.as_deref(), Some(""));
     }
 }
