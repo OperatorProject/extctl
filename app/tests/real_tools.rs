@@ -440,7 +440,10 @@ fn real_verify_rejects_id_and_version_mismatch() {
         }
     }
 
-    // SYSEXT_LEVEL set bypasses the VERSION_ID check (per docs/sysexts.md).
+    // A matching host SYSEXT_LEVEL bypasses the VERSION_ID check.
+    // Upstream semantics: the bypass only applies when both host and
+    // extension declare the same level.
+    f.host("operator", "45", Some("2"));
     let image = build_manual(
         &f,
         "levelok",
@@ -502,7 +505,7 @@ fn real_verify_signature_failures() {
 }
 
 #[test]
-fn real_ls_status_filename_mismatch() {
+fn real_ls_status_name_from_filename() {
     if skip_if_missing(&["mkfs.erofs", "systemd-dissect", "systemd-sysext"]) {
         return;
     }
@@ -515,24 +518,30 @@ fn real_ls_status_filename_mismatch() {
     fs::copy(&image, &installed).unwrap();
     if let Some(reason) = probe_blocked(&installed) {
         eprintln!(
-            "SKIP ls/status filename mismatch: systemd-dissect unusable unprivileged here: {reason}"
+            "SKIP ls/status filename-derived name: systemd-dissect unusable unprivileged here: {reason}"
         );
         return;
     }
+    // Upstream derives the extension name from the filename and ignores
+    // EXTENSION=, so wrong.raw is simply "wrong": metadata matches the
+    // host and there is no filename-mismatch case, only not-merged.
     let out = f.run(&["ls"]);
     assert_ok(&out);
+    let text = stdout(&out);
     assert!(
-        stdout(&out).contains("filename != NAME 'demo'"),
-        "{}",
-        stdout(&out)
+        text.contains("wrong") && text.contains("not merged"),
+        "{text}"
     );
+    assert!(!text.contains("filename != NAME"), "{text}");
     let out = f.run(&["status"]);
     assert_ok(&out);
+    let text = stdout(&out);
+    assert!(text.contains("wrong.raw  NOT merged:"), "{text}");
     assert!(
-        stdout(&out).contains("filename 'wrong' != NAME 'demo'"),
-        "{}",
-        stdout(&out)
+        text.contains("not merged (see systemd-sysext status)"),
+        "{text}"
     );
+    assert!(!text.contains("NAME 'demo'"), "{text}");
 }
 
 #[test]

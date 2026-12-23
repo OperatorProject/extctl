@@ -591,8 +591,14 @@ fn ls_reports_empty_merged_and_not_merged_reasons() {
         "{text}"
     );
     assert!(text.contains("VERSION_ID='99'"), "{text}");
-    assert!(text.contains("filename != NAME 'other'"), "{text}");
-    assert!(text.contains("unreadable manifest"), "{text}");
+    assert!(text.contains("could not read extension-release"), "{text}");
+    // Upstream ignores EXTENSION=: charlie's name comes from its filename
+    // and its metadata matches the host, so it is only generically not merged.
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("charlie") && l.ends_with("not merged")),
+        "{text}"
+    );
 
     f.fake("systemd-sysext", &sysext_script("alpha", 0));
     let text = stdout(&f.run(&["ls"]));
@@ -619,10 +625,10 @@ fn status_and_doctor_report_merge_reasons() {
             text.contains("VERSION_ID='99' does not match host '45'"),
             "{text}"
         );
-        assert!(
-            text.contains("filename 'charlie' != NAME 'other'"),
-            "{text}"
-        );
+        // EXTENSION= is ignored upstream: charlie has no filename-mismatch
+        // case, only the generic not-merged reason.
+        assert!(text.contains("charlie.raw  NOT merged:"), "{text}");
+        assert!(!text.contains("NAME 'other'"), "{text}");
         assert!(text.contains("could not read extension-release"), "{text}");
     }
 

@@ -8,6 +8,7 @@ use std::fs;
 #[derive(Debug, Default, Clone)]
 pub struct OsRelease {
     pub id: Option<String>,
+    pub id_like: Option<String>,
     pub version_id: Option<String>,
     pub sysext_level: Option<String>,
 }
@@ -50,6 +51,7 @@ impl OsRelease {
         }
         Self {
             id: fields.get("ID").cloned(),
+            id_like: fields.get("ID_LIKE").cloned(),
             version_id: fields.get("VERSION_ID").cloned(),
             sysext_level: fields.get("SYSEXT_LEVEL").cloned(),
         }
@@ -93,5 +95,11 @@ mod tests {
         let r = OsRelease::parse("ID=first\nID=second\nVERSION_ID=\n");
         assert_eq!(r.id.as_deref(), Some("second"));
         assert_eq!(r.version_id.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn parses_id_like() {
+        let r = OsRelease::parse("ID=fedora\nID_LIKE=\"rhel centos\"\n");
+        assert_eq!(r.id_like.as_deref(), Some("rhel centos"));
     }
 }
