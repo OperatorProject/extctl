@@ -167,16 +167,38 @@ cargo clippy --all-features --locked -- -D warnings
 cargo test --locked
 ```
 
-The test suite (unit tests in `app/src/`, end-to-end CLI tests in
-`app/tests/cli.rs`) is hermetic: it needs no network, no root, and no
-real `systemd-sysext` merge. Tests point the binary at a fixture
-sysroot via `EXTCTL_SYSROOT` (prefixing `/usr/lib/os-release`, the
-search/trust/install dirs, and the `/etc/extctl` key location) and stub
-`mkfs.erofs` / `veritysetup` / `openssl` / `systemd-dissect` /
-`systemd-sysext` with PATH fakes. Privileged flows are covered by
-running unprivileged and checking the root refusals, plus `*_impl(euid)`
-unit tests. Production runs leave `EXTCTL_SYSROOT` unset, so default
-paths are unchanged. Real merge behaviour remains covered by the
+The default suite (unit tests in `app/src/`, hermetic CLI tests in
+`app/tests/cli.rs`, and real-tools tests in `app/tests/real_tools.rs`)
+runs with `cargo test --locked` as an unprivileged user: no network,
+no root, no writes to host `/etc`, `/var/lib/extensions` or `/usr`,
+and no real sysext merge. Tests point the binary at a fixture sysroot
+via `EXTCTL_SYSROOT` (prefixing `/usr/lib/os-release`, the
+search/trust/install dirs, and the `/etc/extctl` key location).
+`cli.rs` stubs `mkfs.erofs` / `veritysetup` / `openssl` /
+`systemd-dissect` / `systemd-sysext` with PATH fakes;
+`real_tools.rs` instead uses the real tools when present (skipping
+loudly, naming the missing tool, when one is absent) for the
+init -> build -> sign -> verify lifecycle, the documented failure
+modes (ID/VERSION_ID mismatch, partial sidecars, bad signature,
+missing trust cert, filename != NAME), and adversarial regular-user
+cases (wrong cwd, missing PATH tools, read-only dirs, pre-existing
+outputs, odd names). Privileged flows are covered unprivileged by
+the root refusals plus `*_impl(euid)` unit tests. Production runs
+leave `EXTCTL_SYSROOT` unset, so default paths are unchanged.
+
+The privileged merge tier is opt-in only and is not part of the
+default suite: `sudo env EXTCTL_PRIVILEGED_TESTS=1 cargo test --locked
+--test privileged -- --ignored --nocapture`. It boots an ephemeral
+`systemd-nspawn` container from a throwaway skeleton rootfs in a
+tempdir (host `/usr` read-only bind, `--private-network`, `--ephemeral`;
+no host `/etc`, `/var` or `/usr` writes) and runs real `extctl keygen`
+/ `sign` / `install` / `remove` plus real `systemd-sysext`
+`merge`/`refresh`/`unmerge` inside it, verifying the merged file
+appears and disappears. `systemd-nspawn` is inherently privileged:
+run unprivileged or without the opt-in it fails loudly naming the
+reason rather than faking a pass. `extctl` itself has no runtime
+dependency on nspawn; nspawn is only a test vehicle. Real merge
+behaviour on a booted Operator image remains covered by the
 Operator VM tests.
 
 ## License
