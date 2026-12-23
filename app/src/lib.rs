@@ -235,6 +235,14 @@ pub fn sign(image: &Path, cert: Option<&Path>, key: Option<&Path>) -> Result<(),
         &["format", image.to_str().unwrap(), verity.to_str().unwrap()],
         None,
     )?;
+    if !out.status.success() {
+        return Err(format!(
+            "veritysetup format {} {} failed: {}",
+            image.display(),
+            verity.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let root_hash = stdout
         .lines()
@@ -411,7 +419,7 @@ pub fn status() -> Result<(), String> {
         for entry in entries {
             let path = entry.path();
             let fname = entry.file_name().to_string_lossy().to_string();
-            let stem = fname.trim_end_matches(".raw").to_string();
+            let stem = fname.strip_suffix(".raw").unwrap_or(&fname).to_string();
             let is_merged = merged.contains(&stem);
             let mut reasons = Vec::new();
 
@@ -469,7 +477,7 @@ fn candidates() -> Vec<Candidate> {
         for fname in names {
             out.push(Candidate {
                 dir: dir.clone(),
-                stem: fname.trim_end_matches(".raw").to_string(),
+                stem: fname.strip_suffix(".raw").unwrap_or(&fname).to_string(),
                 file: fname,
             });
         }
@@ -604,10 +612,10 @@ fn image_name(image: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("invalid image path {}", image.display()))?
         .to_string_lossy()
         .to_string();
-    let stem = file.trim_end_matches(".raw");
-    if stem.is_empty() || stem == file {
-        return Err(format!("{}: expected a .raw image file", image.display()));
-    }
+    let stem = match file.strip_suffix(".raw") {
+        Some(s) if !s.is_empty() => s,
+        _ => return Err(format!("{}: expected a .raw image file", image.display())),
+    };
     Ok(stem.to_string())
 }
 
@@ -1059,6 +1067,18 @@ mod tests {
     }
 
     #[test]
+    fn image_name_strips_only_one_raw_suffix() {
+        // Regression: trim_end_matches(".raw") stripped repeatedly, so
+        // `sign demo.raw.raw` printed "Signed demo:". Only one suffix
+        // is the image extension; a doubled suffix is part of the name.
+        assert_eq!(image_name(Path::new("demo.raw.raw")).unwrap(), "demo.raw");
+        assert_eq!(
+            image_name(Path::new("demo.raw.raw.raw")).unwrap(),
+            "demo.raw.raw"
+        );
+    }
+
+    #[test]
     fn image_name_rejects_non_raw_and_bare_suffix() {
         assert!(image_name(Path::new("demo.txt")).is_err());
         assert!(image_name(Path::new(".raw")).is_err());
@@ -1471,6 +1491,27 @@ mod tests {
         let _env = EnvGuard::new(&bin, tmp.path());
         let e = sign(&image, Some(Path::new("c.crt")), Some(Path::new("k.key"))).unwrap_err();
         assert!(e.contains("could not parse Root hash"), "{e}");
+    }
+
+    #[test]
+    fn sign_rejects_veritysetup_failure_with_stderr() {
+        // Regression: sign ignored veritysetup's exit status, so a real
+        // failure (e.g. missing image) surfaced only as "could not parse
+        // Root hash" with the tool's own error discarded.
+        let tmp = Tmp::new("sign-verity-fail");
+        let vs =
+            "#!/bin/sh\nprintf 'veritydata' > \"$3\"\necho device-does-not-exist >&2\nexit 4\n";
+        let bin = fake_bin(
+            tmp.path(),
+            &[("veritysetup", vs), ("openssl", OPENSSL_SIGN)],
+        );
+        let image = tmp.path().join("demo.raw");
+        write(&image, "raw");
+        let _env = EnvGuard::new(&bin, tmp.path());
+        let e = sign(&image, Some(Path::new("c.crt")), Some(Path::new("k.key"))).unwrap_err();
+        assert!(e.contains("veritysetup format"), "{e}");
+        assert!(e.contains("device-does-not-exist"), "{e}");
+        assert!(!sidecar(&image, "roothash").exists());
     }
 
     #[test]
